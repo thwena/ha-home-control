@@ -11,16 +11,15 @@ In HACS Marketplace, add this repository as a custom **Integration** and install
 the latest numbered release. GitHub releases are published from the integration
 manifest version on `main`.
 
-Copy `custom_components/home_control` into your Home Assistant config directory.
-On mgt-ops, generate a random credential and its digest:
+After installing and restarting Home Assistant, open **Settings → Devices & services → Add integration** and select **Home Control Permissions**.
 
-```sh
-python3 -c 'import hashlib,secrets; t=secrets.token_hex(32); print("Vault credential:",t); print("HA credential digest:",hashlib.sha256(t.encode()).hexdigest())'
-```
+On mgt-ops, generate the dedicated credential with `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Enter that value during HA setup and store the same value in the Home Control Ansible Vault as `home_control_integration_token`.
 
-Store the raw credential in your Home Control Vault as
-`home_control_integration_token`. Store its digest in Home Assistant's
-`secrets.yaml` as `home_control_credential_sha256`. In `configuration.yaml`:
+Open **Configure** on the integration to allow an entity state or an action. For an action, select the target entity first, then choose an action in its domain. Permissions start empty. Changes take effect when saved. To rename or change a permission, remove it and add its replacement.
+
+### Existing YAML configuration
+
+YAML remains supported. To move to the UI, remove the existing `home_control:` block, restart HA, and recreate the permissions through **Configure**. For YAML deployments, keep the credential digest in `secrets.yaml` and use the following structure in `configuration.yaml`:
 
 ```yaml
 home_control:

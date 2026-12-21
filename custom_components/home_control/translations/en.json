@@ -1,0 +1,90 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Home Control Permissions",
+        "description": "Enter the same dedicated credential you will put in the Home Control Ansible Vault.",
+        "data": {
+          "credential": "Home Control integration credential"
+        }
+      }
+    },
+    "error": {
+      "invalid_credential": "Enter a 64-character lowercase hexadecimal credential.",
+      "invalid_label": "Enter a name between 1 and 100 characters.",
+      "duplicate_label": "This permission name is already in use.",
+      "unknown_entity": "Select an existing Home Assistant entity."
+    },
+    "abort": {
+      "already_configured": "Home Control Permissions is already configured.",
+      "yaml_configured": "Remove the home_control YAML configuration and restart Home Assistant before adding it here.",
+      "no_permissions": "There are no permissions of this type to remove.",
+      "no_actions": "There are no actions registered for this entity domain."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Home Control Permissions",
+        "menu_options": {
+          "add_state": "Allow an entity state",
+          "add_action": "Allow an action",
+          "remove_state": "Remove a state permission",
+          "remove_action": "Remove an action permission",
+          "rotate": "Replace the integration credential"
+        }
+      },
+      "add_state": {
+        "title": "Allow an entity state",
+        "data": {
+          "label": "Permission name",
+          "entity_id": "Entity"
+        }
+      },
+      "add_action": {
+        "title": "Choose the action target",
+        "data": {
+          "label": "Permission name",
+          "entity_id": "Target entity"
+        }
+      },
+      "select_action": {
+        "title": "Choose an allowed action",
+        "data": {
+          "service": "Action"
+        }
+      },
+      "remove_state": {
+        "title": "Remove a state permission",
+        "data": {
+          "label": "State permission"
+        }
+      },
+      "remove_action": {
+        "title": "Remove an action permission",
+        "data": {
+          "label": "Action permission"
+        }
+      },
+      "rotate": {
+        "title": "Replace the integration credential",
+        "description": "Update the matching value in Ansible Vault after saving.",
+        "data": {
+          "credential": "New integration credential"
+        }
+      }
+    },
+    "error": {
+      "invalid_credential": "Enter a 64-character lowercase hexadecimal credential.",
+      "invalid_label": "Enter a name between 1 and 100 characters.",
+      "duplicate_label": "This permission name is already in use.",
+      "unknown_entity": "Select an existing Home Assistant entity."
+    },
+    "abort": {
+      "already_configured": "Home Control Permissions is already configured.",
+      "yaml_configured": "Remove the home_control YAML configuration and restart Home Assistant before adding it here.",
+      "no_permissions": "There are no permissions of this type to remove.",
+      "no_actions": "There are no actions registered for this entity domain."
+    }
+  }
+}
