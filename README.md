@@ -7,6 +7,10 @@ does not register actions or entities in Home Assistant's picker.
 
 ## Install and configure
 
+In HACS Marketplace, add this repository as a custom **Integration** and install
+the latest numbered release. GitHub releases are published from the integration
+manifest version on `main`.
+
 Copy `custom_components/home_control` into your Home Assistant config directory.
 On mgt-ops, generate a random credential and its digest:
 
