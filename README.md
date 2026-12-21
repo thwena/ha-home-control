@@ -15,7 +15,7 @@ After installing and restarting Home Assistant, open **Settings → Devices & se
 
 On mgt-ops, generate the dedicated credential with `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Enter that value during HA setup and store the same value in the Home Control Ansible Vault as `home_control_integration_token`.
 
-Open **Configure** on the integration to allow an entity state or an action. For an action, select the target entity first, then choose an action in its domain. Permissions start empty. Changes take effect when saved. To rename or change a permission, remove it and add its replacement.
+Open **Configure** to see which entities are allowed and what each can do. Choose an entity to allow state reads and select its allowed actions in one form. To revoke that entity's access, turn off state reads and clear its actions. Permissions start empty and changes take effect when saved.
 
 ### Existing YAML configuration
 
