@@ -66,15 +66,10 @@ class HomeControlOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         states, actions = self._grants()
         targets = states | {entity for entity, _ in actions}
-        permissions = []
-        for entity in sorted(targets):
-            grants = ["Read state"] if entity in states else []
-            grants.extend(sorted(service for target, service in actions if entity == target))
-            permissions.append(f"- `{entity}` — {', '.join(grants)}")
         return self.async_show_menu(
             step_id="init",
             menu_options=["edit_existing", "add_entity", "rotate"] if targets else ["add_entity", "rotate"],
-            description_placeholders={"permissions": "\n".join(permissions) or "No permissions granted."},
+            description_placeholders={"entity_count": str(len(targets))},
         )
 
     async def async_step_edit_existing(self, user_input=None):
@@ -86,9 +81,15 @@ class HomeControlOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="edit_existing",
             data_schema=vol.Schema({vol.Required("entity_id"): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=choices)
+                selector.SelectSelectorConfig(options=[
+                    {"value": entity, "label": self._entity_label(entity)} for entity in choices
+                ], mode=selector.SelectSelectorMode.DROPDOWN)
             )}),
         )
+
+    def _entity_label(self, entity):
+        state = self.hass.states.get(entity)
+        return f"{state.name} ({entity})" if state and state.name != entity else entity
 
     async def async_step_add_entity(self, user_input=None):
         errors = {}
