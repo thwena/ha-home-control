@@ -8,6 +8,7 @@ from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
@@ -46,13 +47,21 @@ CONFIG_SCHEMA = vol.Schema({
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register endpoints with a dedicated credential and static permissions."""
-    settings = config[DOMAIN]
-    actions = {
-        (details["service"], details["entity_id"])
-        for details in settings["actions"].values()
-    }
-    hass.http.register_view(StateView(hass, settings["credential_sha256"], set(settings["states"].values())))
-    hass.http.register_view(ActionView(hass, settings["credential_sha256"], actions))
+    hass.data[DOMAIN] = {"yaml": config.get(DOMAIN)}
+    hass.http.register_view(StateView(hass))
+    hass.http.register_view(ActionView(hass))
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Allow the broker to use the integration entry's active settings."""
+    hass.data[DOMAIN]["entry"] = entry
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Stop accepting the entry's credential when it is unloaded."""
+    hass.data[DOMAIN].pop("entry", None)
     return True
 
 
@@ -61,20 +70,20 @@ class BrokerView(HomeAssistantView):
 
     requires_auth = False
 
-    def __init__(self, hass, credential_sha256, allowed):
+    def __init__(self, hass):
         self.hass = hass
-        self.credential_sha256 = credential_sha256
-        self.allowed = allowed
 
-    def check(self, request, permission):
-        """Authenticate the application and enforce the exact permission."""
+    def authenticate(self, request):
+        """Authenticate using the current entry or legacy YAML configuration."""
+        broker = self.hass.data[DOMAIN]
+        entry = broker.get("entry")
+        settings = {**entry.data, **entry.options} if entry else broker.get("yaml")
         token = request.headers.get(CREDENTIAL_HEADER, "")
-        if not TOKEN_PATTERN.fullmatch(token) or not compare_digest(
-            sha256(token.encode("ascii")).hexdigest(), self.credential_sha256
+        if not settings or not TOKEN_PATTERN.fullmatch(token) or not compare_digest(
+            sha256(token.encode("ascii")).hexdigest(), settings["credential_sha256"]
         ):
             raise web.HTTPUnauthorized()
-        if permission not in self.allowed:
-            raise web.HTTPForbidden()
+        return settings
 
 
 class StateView(BrokerView):
@@ -85,7 +94,9 @@ class StateView(BrokerView):
 
     async def get(self, request, entity_id):
         """Read the state without exposing the entity's other attributes."""
-        self.check(request, entity_id)
+        settings = self.authenticate(request)
+        if entity_id not in settings.get("states", {}).values():
+            raise web.HTTPForbidden()
         state = self.hass.states.get(entity_id)
         if state is None:
             raise web.HTTPNotFound()
@@ -100,7 +111,9 @@ class ActionView(BrokerView):
 
     async def post(self, request, domain, service, entity_id):
         """Build service data entirely from the approved fixed target."""
-        self.check(request, (f"{domain}.{service}", entity_id))
+        settings = self.authenticate(request)
+        if {"service": f"{domain}.{service}", "entity_id": entity_id} not in settings.get("actions", {}).values():
+            raise web.HTTPForbidden()
         try:
             await self.hass.services.async_call(
                 domain, service, {"entity_id": entity_id}, blocking=True
