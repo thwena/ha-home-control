@@ -19,24 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Publish the manifest version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 - <<'PY'
-          import json
-          import re
-
-          with open("custom_components/home_control/manifest.json", encoding="utf-8") as manifest:
-              version = json.load(manifest)["version"]
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-              raise SystemExit("The integration version must use MAJOR.MINOR.PATCH.")
-          print(version)
-          PY
-          )
+          manifest=$(gh api --header 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/custom_components/home_control/manifest.json?ref=$GITHUB_SHA")
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$manifest")
           if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
