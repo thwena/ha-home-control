@@ -21,18 +21,19 @@
     "step": {
       "init": {
         "title": "Home Control Permissions",
-        "description": "**Current permissions**\n\n{permissions}",
+        "description": "{entity_count} entities have access. Open Allowed entities to inspect or change a grant.",
         "menu_options": {
-          "edit_existing": "Edit an allowed entity",
+          "edit_existing": "Allowed entities",
           "add_entity": "Choose an entity",
           "rotate": "Replace the integration credential"
         }
       },
       "edit_existing": {
-        "title": "Edit an allowed entity",
+        "title": "Allowed entities",
         "data": {
           "entity_id": "Entity"
-        }
+        },
+        "description": "Search by name or entity ID, then select an entity to see its current permissions."
       },
       "add_entity": {
         "title": "Choose an entity",
