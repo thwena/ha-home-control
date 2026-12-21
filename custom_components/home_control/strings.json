@@ -10,60 +10,42 @@
       }
     },
     "error": {
-      "invalid_credential": "Enter a 64-character lowercase hexadecimal credential.",
-      "invalid_label": "Enter a name between 1 and 100 characters.",
-      "duplicate_label": "This permission name is already in use.",
-      "unknown_entity": "Select an existing Home Assistant entity."
+      "invalid_credential": "Enter a 64-character lowercase hexadecimal credential."
     },
     "abort": {
       "already_configured": "Home Control Permissions is already configured.",
-      "yaml_configured": "Remove the home_control YAML configuration and restart Home Assistant before adding it here.",
-      "no_permissions": "There are no permissions of this type to remove.",
-      "no_actions": "There are no actions registered for this entity domain."
+      "yaml_configured": "Remove the home_control YAML configuration and restart Home Assistant before adding it here."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Home Control Permissions",
+        "description": "**Current permissions**\n\n{permissions}",
         "menu_options": {
-          "add_state": "Allow an entity state",
-          "add_action": "Allow an action",
-          "remove_state": "Remove a state permission",
-          "remove_action": "Remove an action permission",
+          "edit_existing": "Edit an allowed entity",
+          "add_entity": "Choose an entity",
           "rotate": "Replace the integration credential"
         }
       },
-      "add_state": {
-        "title": "Allow an entity state",
+      "edit_existing": {
+        "title": "Edit an allowed entity",
         "data": {
-          "label": "Permission name",
           "entity_id": "Entity"
         }
       },
-      "add_action": {
-        "title": "Choose the action target",
+      "add_entity": {
+        "title": "Choose an entity",
         "data": {
-          "label": "Permission name",
-          "entity_id": "Target entity"
+          "entity_id": "Entity"
         }
       },
-      "select_action": {
-        "title": "Choose an allowed action",
+      "edit_permissions": {
+        "title": "Edit entity permissions",
+        "description": "Permissions for `{entity}`. Turn off state access and clear all actions to remove the entity.",
         "data": {
-          "service": "Action"
-        }
-      },
-      "remove_state": {
-        "title": "Remove a state permission",
-        "data": {
-          "label": "State permission"
-        }
-      },
-      "remove_action": {
-        "title": "Remove an action permission",
-        "data": {
-          "label": "Action permission"
+          "read_state": "Allow reading state",
+          "actions": "Allowed actions"
         }
       },
       "rotate": {
@@ -76,15 +58,8 @@
     },
     "error": {
       "invalid_credential": "Enter a 64-character lowercase hexadecimal credential.",
-      "invalid_label": "Enter a name between 1 and 100 characters.",
-      "duplicate_label": "This permission name is already in use.",
-      "unknown_entity": "Select an existing Home Assistant entity."
-    },
-    "abort": {
-      "already_configured": "Home Control Permissions is already configured.",
-      "yaml_configured": "Remove the home_control YAML configuration and restart Home Assistant before adding it here.",
-      "no_permissions": "There are no permissions of this type to remove.",
-      "no_actions": "There are no actions registered for this entity domain."
+      "unknown_entity": "Select an existing Home Assistant entity.",
+      "invalid_actions": "Choose actions currently available for this entity."
     }
   }
 }
