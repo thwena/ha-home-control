@@ -114,6 +114,10 @@ class StateView(BrokerView):
             data = climate_temperature(state, self.hass.config.units.temperature_unit)
             if data:
                 result["temperature"] = data
+        if entity_id.startswith("light."):
+            white = light_white(state)
+            if white:
+                result["white"] = white
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
@@ -156,6 +160,25 @@ async def read_parameters(request):
     return data
 
 
+def light_white(state):
+    """Return native color-temperature limits in Kelvin."""
+    if state is None or state.state in {"unknown", "unavailable"}:
+        return None
+    attrs = state.attributes
+    if "color_temp" not in (attrs.get("supported_color_modes") or ()):
+        return None
+    minimum = attrs.get("min_color_temp_kelvin")
+    maximum = attrs.get("max_color_temp_kelvin")
+    if type(minimum) is not int or type(maximum) is not int or not 0 < minimum <= maximum:
+        return None
+    kelvin = attrs.get("color_temp_kelvin")
+    return {
+        "min": minimum,
+        "max": maximum,
+        "current": kelvin if type(kelvin) is int and minimum <= kelvin <= maximum else None,
+    }
+
+
 class LightColorView(ActionView):
     """Set RGB on one light with an explicit light.turn_on grant."""
 
@@ -163,9 +186,17 @@ class LightColorView(ActionView):
     url = "/api/home_control/v1/light-color/{entity_id}"
 
     async def post(self, request, entity_id):
-        """Only accept three byte-sized RGB components."""
+        """Accept either RGB or native white temperature for the fixed light."""
         self.require_action(request, "light.turn_on", entity_id)
         data = await read_parameters(request)
+        if set(data) == {"color_temp_kelvin"}:
+            limits = light_white(self.hass.states.get(entity_id))
+            kelvin = data["color_temp_kelvin"]
+            if not limits:
+                raise web.HTTPConflict(reason="Native white temperature is unavailable for this light")
+            if type(kelvin) is not int or not limits["min"] <= kelvin <= limits["max"]:
+                raise web.HTTPBadRequest(reason="Kelvin value is outside this light's supported range")
+            return await self.call("light", "turn_on", {"entity_id": entity_id, "color_temp_kelvin": kelvin})
         rgb = data.get("rgb_color")
         if (
             not isinstance(rgb, list)
