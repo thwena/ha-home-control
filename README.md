@@ -60,3 +60,7 @@ Action parameters are set by Home Assistant; the request body cannot change
 the target or add service data. Room access and the dashboard PIN are enforced
 by Home Control. For a multi-step operation, expose a specific HA script using
 `script.turn_on` and its `script.*` entity.
+
+## Light color
+
+`POST /api/home_control/v1/light-color/{entity_id}` accepts `{"rgb_color":[255,64,0]}` for a single light with a `light.turn_on` grant. The request cannot set another target or pass other service parameters.
