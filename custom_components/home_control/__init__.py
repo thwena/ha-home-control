@@ -118,6 +118,9 @@ class StateView(BrokerView):
             white = light_white(state, self.hass.states)
             if white:
                 result["white"] = white
+            brightness = light_brightness(state)
+            if brightness is not None:
+                result["brightness"] = {"current": brightness or None}
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
@@ -200,6 +203,17 @@ def light_white(state, states):
     return {"min": minimum, "max": maximum, "current": None} if minimum <= maximum else None
 
 
+def light_brightness(state):
+    """Return the current brightness percent, or zero when it is not reported."""
+    if state is None or state.state in {"unknown", "unavailable"}:
+        return None
+    modes = state.attributes.get("supported_color_modes") or ()
+    if not any(mode in modes for mode in ("brightness", "color_temp", "hs", "rgb", "rgbw", "rgbww", "white", "xy")):
+        return None
+    raw = state.attributes.get("brightness")
+    return max(1, round(raw * 100 / 255)) if type(raw) is int and 1 <= raw <= 255 else 0
+
+
 class LightColorView(ActionView):
     """Set RGB on one light with an explicit light.turn_on grant."""
 
@@ -210,6 +224,13 @@ class LightColorView(ActionView):
         """Accept either RGB or native white temperature for the fixed light."""
         self.require_action(request, "light.turn_on", entity_id)
         data = await read_parameters(request)
+        if set(data) == {"brightness_pct"}:
+            value = data["brightness_pct"]
+            if light_brightness(self.hass.states.get(entity_id)) is None:
+                raise web.HTTPConflict(reason="Brightness is unavailable for this light")
+            if type(value) is not int or not 1 <= value <= 100:
+                raise web.HTTPBadRequest(reason="Brightness must be from 1 to 100 percent")
+            return await self.call("light", "turn_on", {"entity_id": entity_id, "brightness_pct": value})
         if set(data) == {"color_temp_kelvin"}:
             limits = light_white(self.hass.states.get(entity_id), self.hass.states)
             kelvin = data["color_temp_kelvin"]
