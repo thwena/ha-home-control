@@ -52,6 +52,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(StateView(hass))
     hass.http.register_view(ActionView(hass))
     hass.http.register_view(LightColorView(hass))
+    hass.http.register_view(ClimateTemperatureView(hass))
     return True
 
 
@@ -108,7 +109,12 @@ class StateView(BrokerView):
         state = self.hass.states.get(entity_id)
         if state is None:
             raise web.HTTPNotFound()
-        return web.json_response({"state": state.state}, headers={"Cache-Control": "no-store"})
+        result = {"state": state.state}
+        if entity_id.startswith("climate."):
+            data = climate_temperature(state, self.hass.config.units.temperature_unit)
+            if data:
+                result["temperature"] = data
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
 class ActionView(BrokerView):
@@ -134,6 +140,22 @@ class ActionView(BrokerView):
         return web.json_response({"accepted": True}, headers={"Cache-Control": "no-store"})
 
 
+async def read_parameters(request):
+    """Read the small, fixed-shape bodies used by parameterized actions."""
+    body = bytearray()
+    async for chunk in request.content.iter_chunked(256):
+        body.extend(chunk)
+        if len(body) > 256:
+            raise web.HTTPRequestEntityTooLarge(max_size=256, actual_size=len(body))
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError) as error:
+        raise web.HTTPBadRequest() from error
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest()
+    return data
+
+
 class LightColorView(ActionView):
     """Set RGB on one light with an explicit light.turn_on grant."""
 
@@ -143,16 +165,8 @@ class LightColorView(ActionView):
     async def post(self, request, entity_id):
         """Only accept three byte-sized RGB components."""
         self.require_action(request, "light.turn_on", entity_id)
-        body = bytearray()
-        async for chunk in request.content.iter_chunked(256):
-            body.extend(chunk)
-            if len(body) > 256:
-                raise web.HTTPRequestEntityTooLarge(max_size=256, actual_size=len(body))
-        try:
-            data = json.loads(body)
-        except (ValueError, RecursionError) as error:
-            raise web.HTTPBadRequest() from error
-        rgb = data.get("rgb_color") if isinstance(data, dict) else None
+        data = await read_parameters(request)
+        rgb = data.get("rgb_color")
         if (
             not isinstance(rgb, list)
             or len(rgb) != 3
@@ -161,3 +175,42 @@ class LightColorView(ActionView):
         ):
             raise web.HTTPBadRequest(reason="Expected three RGB channels from 0 to 255")
         return await self.call("light", "turn_on", {"entity_id": entity_id, "rgb_color": rgb})
+
+
+def climate_temperature(state, unit):
+    """Return the thermostat's current single setpoint and valid range."""
+    if state is None or state.state in {"unavailable", "unknown"}:
+        return None
+    attrs = state.attributes
+    target = attrs.get("temperature")
+    minimum = attrs.get("min_temp")
+    maximum = attrs.get("max_temp")
+    if not all(type(value) in (int, float) for value in (target, minimum, maximum)):
+        return None
+    if not minimum <= target <= maximum:
+        return None
+    return {
+        "target": target,
+        "current": attrs.get("current_temperature"),
+        "min": minimum,
+        "max": maximum,
+        "unit": unit,
+    }
+
+
+class ClimateTemperatureView(ActionView):
+    """Set a single, permitted thermostat target temperature."""
+
+    name = "api:home-control:climate-temperature"
+    url = "/api/home_control/v1/climate-temperature/{entity_id}"
+
+    async def post(self, request, entity_id):
+        self.require_action(request, "climate.set_temperature", entity_id)
+        data = await read_parameters(request)
+        limits = climate_temperature(self.hass.states.get(entity_id), self.hass.config.units.temperature_unit)
+        value = data.get("temperature")
+        if not limits:
+            raise web.HTTPConflict(reason="This thermostat does not have an active single setpoint")
+        if set(data) != {"temperature"} or type(value) not in (int, float) or not limits["min"] <= value <= limits["max"]:
+            raise web.HTTPBadRequest(reason="Temperature is outside the thermostat's allowed range")
+        return await self.call("climate", "set_temperature", {"entity_id": entity_id, "temperature": value})
