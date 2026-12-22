@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from hmac import compare_digest
+import json
 import re
 
 from aiohttp import web
@@ -50,6 +51,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DOMAIN] = {"yaml": config.get(DOMAIN)}
     hass.http.register_view(StateView(hass))
     hass.http.register_view(ActionView(hass))
+    hass.http.register_view(LightColorView(hass))
     return True
 
 
@@ -72,6 +74,12 @@ class BrokerView(HomeAssistantView):
 
     def __init__(self, hass):
         self.hass = hass
+
+    def require_action(self, request, service, entity_id):
+        """Require an exact Home Assistant service and entity grant."""
+        settings = self.authenticate(request)
+        if {"service": service, "entity_id": entity_id} not in settings.get("actions", {}).values():
+            raise web.HTTPForbidden()
 
     def authenticate(self, request):
         """Authenticate using the current entry or legacy YAML configuration."""
@@ -111,13 +119,45 @@ class ActionView(BrokerView):
 
     async def post(self, request, domain, service, entity_id):
         """Build service data entirely from the approved fixed target."""
-        settings = self.authenticate(request)
-        if {"service": f"{domain}.{service}", "entity_id": entity_id} not in settings.get("actions", {}).values():
-            raise web.HTTPForbidden()
+        self.require_action(request, f"{domain}.{service}", entity_id)
+        return await self.call(domain, service, {"entity_id": entity_id})
+
+    async def call(self, domain, service, data):
+        """Invoke the approved service."""
+
         try:
             await self.hass.services.async_call(
-                domain, service, {"entity_id": entity_id}, blocking=True
+                domain, service, data, blocking=True
             )
         except (HomeAssistantError, vol.Invalid) as error:
             raise web.HTTPBadGateway() from error
         return web.json_response({"accepted": True}, headers={"Cache-Control": "no-store"})
+
+
+class LightColorView(ActionView):
+    """Set RGB on one light with an explicit light.turn_on grant."""
+
+    name = "api:home-control:light-color"
+    url = "/api/home_control/v1/light-color/{entity_id}"
+
+    async def post(self, request, entity_id):
+        """Only accept three byte-sized RGB components."""
+        self.require_action(request, "light.turn_on", entity_id)
+        body = bytearray()
+        async for chunk in request.content.iter_chunked(256):
+            body.extend(chunk)
+            if len(body) > 256:
+                raise web.HTTPRequestEntityTooLarge(max_size=256, actual_size=len(body))
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError) as error:
+            raise web.HTTPBadRequest() from error
+        rgb = data.get("rgb_color") if isinstance(data, dict) else None
+        if (
+            not isinstance(rgb, list)
+            or len(rgb) != 3
+            or any(type(channel) is not int or not 0 <= channel <= 255 for channel in rgb)
+            or set(data) != {"rgb_color"}
+        ):
+            raise web.HTTPBadRequest(reason="Expected three RGB channels from 0 to 255")
+        return await self.call("light", "turn_on", {"entity_id": entity_id, "rgb_color": rgb})
