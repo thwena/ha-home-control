@@ -178,28 +178,37 @@ class LightColorView(ActionView):
 
 
 def climate_temperature(state, unit):
-    """Return the thermostat's current single setpoint and valid range."""
+    """Return a valid single setpoint or auto-mode range."""
     if state is None or state.state in {"unavailable", "unknown"}:
         return None
     attrs = state.attributes
-    target = attrs.get("temperature")
     minimum = attrs.get("min_temp")
     maximum = attrs.get("max_temp")
-    if not all(type(value) in (int, float) for value in (target, minimum, maximum)):
+    if not all(type(value) in (int, float) for value in (minimum, maximum)):
         return None
-    if not minimum <= target <= maximum:
-        return None
-    return {
-        "target": target,
+    result = {
         "current": attrs.get("current_temperature"),
         "min": minimum,
         "max": maximum,
         "unit": unit,
     }
+    if state.state == "heat_cool":
+        low = attrs.get("target_temp_low")
+        high = attrs.get("target_temp_high")
+        if not all(type(value) in (int, float) for value in (low, high)):
+            return None
+        if not minimum <= low < high <= maximum:
+            return None
+        return {**result, "low": low, "high": high}
+
+    target = attrs.get("temperature")
+    if type(target) not in (int, float) or not minimum <= target <= maximum:
+        return None
+    return {**result, "target": target}
 
 
 class ClimateTemperatureView(ActionView):
-    """Set a single, permitted thermostat target temperature."""
+    """Set the permitted thermostat's single target or auto-mode range."""
 
     name = "api:home-control:climate-temperature"
     url = "/api/home_control/v1/climate-temperature/{entity_id}"
@@ -208,9 +217,14 @@ class ClimateTemperatureView(ActionView):
         self.require_action(request, "climate.set_temperature", entity_id)
         data = await read_parameters(request)
         limits = climate_temperature(self.hass.states.get(entity_id), self.hass.config.units.temperature_unit)
-        value = data.get("temperature")
         if not limits:
-            raise web.HTTPConflict(reason="This thermostat does not have an active single setpoint")
-        if set(data) != {"temperature"} or type(value) not in (int, float) or not limits["min"] <= value <= limits["max"]:
+            raise web.HTTPConflict(reason="This thermostat has no available temperature targets")
+        fields = {"target_temp_low", "target_temp_high"} if "low" in limits else {"temperature"}
+        if set(data) != fields:
+            raise web.HTTPConflict(reason="Thermostat mode changed. Refresh and try again.")
+        if any(type(value) not in (int, float) or not limits["min"] <= value <= limits["max"]
+               for value in data.values()):
             raise web.HTTPBadRequest(reason="Temperature is outside the thermostat's allowed range")
-        return await self.call("climate", "set_temperature", {"entity_id": entity_id, "temperature": value})
+        if "low" in limits and data["target_temp_low"] >= data["target_temp_high"]:
+            raise web.HTTPBadRequest(reason="Heating target must be below cooling target")
+        return await self.call("climate", "set_temperature", {"entity_id": entity_id, **data})
