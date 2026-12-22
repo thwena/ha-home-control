@@ -115,7 +115,7 @@ class StateView(BrokerView):
             if data:
                 result["temperature"] = data
         if entity_id.startswith("light."):
-            white = light_white(state)
+            white = light_white(state, self.hass.states)
             if white:
                 result["white"] = white
         return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -160,7 +160,7 @@ async def read_parameters(request):
     return data
 
 
-def light_white(state):
+def native_white(state):
     """Return native color-temperature limits in Kelvin."""
     if state is None or state.state in {"unknown", "unavailable"}:
         return None
@@ -179,6 +179,27 @@ def light_white(state):
     }
 
 
+def light_white(state, states):
+    """Use the light's range, or the common range of its group members."""
+    result = native_white(state)
+    if result or state is None or state.state in {"unknown", "unavailable"}:
+        return result
+    members = state.attributes.get("entity_id")
+    if not isinstance(members, (list, tuple)):
+        return None
+    ranges = [
+        limits for entity_id in members
+        if isinstance(entity_id, str) and entity_id.startswith("light.")
+        and entity_id != state.entity_id
+        and (limits := native_white(states.get(entity_id))) is not None
+    ]
+    if not ranges:
+        return None
+    minimum = max(limits["min"] for limits in ranges)
+    maximum = min(limits["max"] for limits in ranges)
+    return {"min": minimum, "max": maximum, "current": None} if minimum <= maximum else None
+
+
 class LightColorView(ActionView):
     """Set RGB on one light with an explicit light.turn_on grant."""
 
@@ -190,7 +211,7 @@ class LightColorView(ActionView):
         self.require_action(request, "light.turn_on", entity_id)
         data = await read_parameters(request)
         if set(data) == {"color_temp_kelvin"}:
-            limits = light_white(self.hass.states.get(entity_id))
+            limits = light_white(self.hass.states.get(entity_id), self.hass.states)
             kelvin = data["color_temp_kelvin"]
             if not limits:
                 raise web.HTTPConflict(reason="Native white temperature is unavailable for this light")
