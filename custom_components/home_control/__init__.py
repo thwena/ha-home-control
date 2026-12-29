@@ -114,7 +114,7 @@ class StateView(BrokerView):
         result = {"state": state.state}
         if entity_id.startswith("media_player."):
             features = state.attributes.get("supported_features", 0)
-            features = features if type(features) is int else 0
+            features = int(features) if isinstance(features, int) and not isinstance(features, bool) else 0
             capabilities = {
                 "media_play": MediaPlayerEntityFeature.PLAY,
                 "media_pause": MediaPlayerEntityFeature.PAUSE,
