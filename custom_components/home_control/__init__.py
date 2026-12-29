@@ -9,6 +9,7 @@ from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -53,6 +54,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(ActionView(hass))
     hass.http.register_view(LightColorView(hass))
     hass.http.register_view(ClimateTemperatureView(hass))
+    hass.http.register_view(MusicPlaybackView(hass))
     return True
 
 
@@ -110,6 +112,23 @@ class StateView(BrokerView):
         if state is None:
             raise web.HTTPNotFound()
         result = {"state": state.state}
+        if entity_id.startswith("media_player."):
+            features = state.attributes.get("supported_features", 0)
+            features = features if type(features) is int else 0
+            capabilities = {
+                "media_play": MediaPlayerEntityFeature.PLAY,
+                "media_pause": MediaPlayerEntityFeature.PAUSE,
+                "media_previous_track": MediaPlayerEntityFeature.PREVIOUS_TRACK,
+                "media_next_track": MediaPlayerEntityFeature.NEXT_TRACK,
+                "volume_up": MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_SET,
+                "volume_down": MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_SET,
+                "play_media": MediaPlayerEntityFeature.PLAY_MEDIA,
+            }
+            result["media"] = {
+                "controls": [name for name, flag in capabilities.items() if features & flag],
+                **{key: value[:200] for key in ("media_title", "media_artist")
+                   if isinstance(value := state.attributes.get(key), str)},
+            }
         if entity_id.startswith("climate."):
             data = climate_temperature(state, self.hass.config.units.temperature_unit)
             if data:
@@ -145,6 +164,37 @@ class ActionView(BrokerView):
         except (HomeAssistantError, vol.Invalid) as error:
             raise web.HTTPBadGateway() from error
         return web.json_response({"accepted": True}, headers={"Cache-Control": "no-store"})
+
+
+class MusicPlaybackView(ActionView):
+    """Start one configured Music Assistant URI on an allowed player."""
+
+    name = "api:home-control:music-playback"
+    url = "/api/home_control/v1/music-playback/{entity_id}"
+
+    async def post(self, request, entity_id):
+        if not entity_id.startswith("media_player."):
+            raise web.HTTPNotFound()
+        self.require_action(request, "media_player.play_media", entity_id)
+        data = await read_parameters(request)
+        media_id = data.get("media_id")
+        pre_roll = data.get("pre_roll", False)
+        match = re.fullmatch(
+            r"([a-z][a-z0-9_]*)://(playlist|album|artist|track|radio|audiobook|podcast|podcast_episode)/[a-zA-Z0-9._~%:/+-]+",
+            media_id,
+        ) if isinstance(media_id, str) and len(media_id) <= 180 else None
+        if (not match or match[1] in {"file", "http", "https", "ftp", "smb", "rtsp"}
+                or type(pre_roll) is not bool or set(data) - {"media_id", "pre_roll"}):
+            raise web.HTTPBadRequest()
+        if pre_roll:
+            script = "script.living_room_play_music_with_preroll"
+            self.require_action(request, "script.turn_on", script)
+            return await self.call("script", "turn_on", {
+                "entity_id": script, "variables": {"media_id": media_id},
+            })
+        return await self.call("media_player", "play_media", {
+            "entity_id": entity_id, "media_content_id": media_id, "media_content_type": match[2],
+        })
 
 
 async def read_parameters(request):
