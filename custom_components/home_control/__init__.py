@@ -56,6 +56,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(ClimateTemperatureView(hass))
     hass.http.register_view(MusicPlaybackView(hass))
     hass.http.register_view(MusicLibraryView(hass))
+    hass.http.register_view(MusicShuffleView(hass))
     return True
 
 
@@ -121,12 +122,14 @@ class StateView(BrokerView):
                 "media_pause": MediaPlayerEntityFeature.PAUSE,
                 "media_previous_track": MediaPlayerEntityFeature.PREVIOUS_TRACK,
                 "media_next_track": MediaPlayerEntityFeature.NEXT_TRACK,
+                "shuffle_set": MediaPlayerEntityFeature.SHUFFLE_SET,
                 "volume_up": MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_SET,
                 "volume_down": MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_SET,
                 "play_media": MediaPlayerEntityFeature.PLAY_MEDIA,
             }
             result["media"] = {
                 "controls": [name for name, flag in capabilities.items() if features & flag],
+                **({"shuffle": shuffle} if type(shuffle := state.attributes.get("shuffle")) is bool else {}),
                 **{key: value[:200] for key in ("media_title", "media_artist")
                    if isinstance(value := state.attributes.get(key), str)},
             }
@@ -219,6 +222,24 @@ class MusicLibraryView(BrokerView):
                       if item.get("name") and music_uri_match(item.get("uri"))],
             "more": len(items) >= self.page_size and page < 40000,
         }, headers={"Cache-Control": "no-store"})
+
+
+class MusicShuffleView(ActionView):
+    """Set shuffle on a permitted media player."""
+
+    name = "api:home-control:music-shuffle"
+    url = "/api/home_control/v1/music-shuffle/{entity_id}"
+
+    async def post(self, request, entity_id):
+        if not entity_id.startswith("media_player."):
+            raise web.HTTPNotFound()
+        self.require_action(request, "media_player.shuffle_set", entity_id)
+        data = await read_parameters(request)
+        if set(data) != {"shuffle"} or type(data["shuffle"]) is not bool:
+            raise web.HTTPBadRequest()
+        return await self.call("media_player", "shuffle_set", {
+            "entity_id": entity_id, "shuffle": data["shuffle"],
+        })
 
 
 class MusicPlaybackView(ActionView):
