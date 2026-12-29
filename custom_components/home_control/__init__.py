@@ -13,7 +13,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 DOMAIN = "home_control"
@@ -55,6 +55,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(LightColorView(hass))
     hass.http.register_view(ClimateTemperatureView(hass))
     hass.http.register_view(MusicPlaybackView(hass))
+    hass.http.register_view(MusicLibraryView(hass))
     return True
 
 
@@ -166,6 +167,60 @@ class ActionView(BrokerView):
         return web.json_response({"accepted": True}, headers={"Cache-Control": "no-store"})
 
 
+def music_uri_match(value):
+    if not isinstance(value, str) or len(value) > 180:
+        return None
+    match = re.fullmatch(
+        r"([a-z][a-z0-9_]*):\/\/(playlist|album|artist|track|radio|audiobook|podcast|podcast_episode)\/[a-zA-Z0-9._~%:/+-]+",
+        value,
+    )
+    return match if match and match[1] not in {"file", "http", "https", "ftp", "smb", "rtsp"} else None
+
+
+class MusicLibraryView(BrokerView):
+    """Browse the library associated with the exact allowed MA player."""
+
+    name = "api:home-control:music-library"
+    url = "/api/home_control/v1/music-library/{entity_id}"
+    page_size = 25
+
+    async def post(self, request, entity_id):
+        self.require_action(request, "media_player.browse_media", entity_id)
+        player = er.async_get(self.hass).async_get(entity_id)
+        if not player or player.platform != "music_assistant" or not player.config_entry_id:
+            raise web.HTTPNotFound()
+        data = await read_parameters(request)
+        kind = data.get("kind")
+        query = data.get("query", "")
+        page = data.get("page", 0)
+        favorites = data.get("favorites", False)
+        if (kind not in ("playlist", "album", "artist", "track", "radio")
+                or not isinstance(query, str) or len(query) > 60
+                or type(page) is not int or not 0 <= page <= 40000
+                or type(favorites) is not bool
+                or set(data) - {"kind", "query", "page", "favorites"}):
+            raise web.HTTPBadRequest()
+        params = {"config_entry_id": player.config_entry_id, "media_type": kind,
+                  "limit": self.page_size, "offset": page * self.page_size}
+        if favorites:
+            params["favorite"] = True
+        if query.strip():
+            params["search"] = query.strip()
+        try:
+            result = await self.hass.services.async_call(
+                "music_assistant", "get_library", params, blocking=True, return_response=True,
+            )
+        except (HomeAssistantError, vol.Invalid) as error:
+            raise web.HTTPBadGateway() from error
+        items = result.get("items", [])
+        return web.json_response({
+            "items": [{"name": str(item["name"])[:200], "uri": item["uri"]}
+                      for item in items[:self.page_size]
+                      if item.get("name") and music_uri_match(item.get("uri"))],
+            "more": len(items) >= self.page_size and page < 40000,
+        }, headers={"Cache-Control": "no-store"})
+
+
 class MusicPlaybackView(ActionView):
     """Start one configured Music Assistant URI on an allowed player."""
 
@@ -179,13 +234,16 @@ class MusicPlaybackView(ActionView):
         data = await read_parameters(request)
         media_id = data.get("media_id")
         pre_roll = data.get("pre_roll", False)
-        match = re.fullmatch(
-            r"([a-z][a-z0-9_]*)://(playlist|album|artist|track|radio|audiobook|podcast|podcast_episode)/[a-zA-Z0-9._~%:/+-]+",
-            media_id,
-        ) if isinstance(media_id, str) and len(media_id) <= 180 else None
-        if (not match or match[1] in {"file", "http", "https", "ftp", "smb", "rtsp"}
-                or type(pre_roll) is not bool or set(data) - {"media_id", "pre_roll"}):
+        match = music_uri_match(media_id)
+        library = data.get("library", False)
+        if (not match or type(pre_roll) is not bool or type(library) is not bool
+                or set(data) - {"media_id", "pre_roll", "library"}):
             raise web.HTTPBadRequest()
+        if library:
+            self.require_action(request, "media_player.browse_media", entity_id)
+            player = er.async_get(self.hass).async_get(entity_id)
+            if not player or player.platform != "music_assistant":
+                raise web.HTTPNotFound()
         if pre_roll:
             script = "script.living_room_play_music_with_preroll"
             self.require_action(request, "script.turn_on", script)
