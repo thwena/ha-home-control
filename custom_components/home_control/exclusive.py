@@ -1,8 +1,10 @@
 """Music Assistant-wide playback coordination; no HA imports needed for unit tests."""
 
 import asyncio
+import logging
 
-SESSION_STATES = {"playing", "buffering", "paused"}
+_LOGGER = logging.getLogger(__name__)
+
 STOPPED_STATES = {"idle", "off", "standby", "on"}
 
 
@@ -23,36 +25,32 @@ def group_members(state, entity_id):
     return {member for member in members if isinstance(member, str)}
 
 
-async def stop_conflicts(hass, players, target, *, settle=6, previous=None):
-    """Stop other known MA sessions, including paused queues.
+async def stop_conflicts(hass, players, target, *, settle=6):
+    """Stop every reachable MA player before the selected destination starts.
 
-    Use the server's registry-derived player set, not caller-supplied entity IDs.
-    A currently active selected group owns its reported member sessions; never
-    send a member command that would stop that selected group.
+    HA state and group membership are useful for stop ordering and confirmation,
+    not for deciding whether an otherwise reachable player holds a provider
+    stream. Even the selected player may have a stale Spotify session.
     """
     selected = hass.states.get(target)
     if selected is None or selected.state in {"unknown", "unavailable"}:
         raise StopFailed("Selected player is unavailable: " + target)
-    protected = {target}
-    if selected.state in {"playing", "buffering"}:
-        protected |= group_members(selected, target) & players
 
-    # Groups first: stopping the group should stop its members as well. Re-read
-    # each member immediately before acting rather than relying on the snapshot.
-    ordered = sorted(players - protected, key=lambda item: (-len(group_members(hass.states.get(item), item)), item))
+    # Stop groups first, then each reachable individual player, regardless of
+    # the reported playback state. Never infer that idle means Spotify released.
+    ordered = sorted(players, key=lambda item: (-len(group_members(hass.states.get(item), item)), item))
+    _LOGGER.debug("Exclusive playback for %s: discovered %s", target, ordered)
     for entity_id in ordered:
         state = hass.states.get(entity_id)
         if state is None or state.state in {"unknown", "unavailable"}:
             continue
-        if state.state not in SESSION_STATES and entity_id != previous:
-            continue
-        # A just-accepted earlier play may not have reached HA state yet.
-        # Explicitly stop that recent destination before starting a new one.
+        _LOGGER.debug("Exclusive playback: Stop %s (reported state: %s)", entity_id, state.state)
         failure = None
         try:
             await hass.services.async_call("media_player", "media_stop", {"entity_id": entity_id}, blocking=True)
         except Exception as error:
             failure = error
+            _LOGGER.warning("Exclusive playback Stop failed on %s", entity_id, exc_info=True)
         deadline = asyncio.get_running_loop().time() + settle
         while True:
             current = hass.states.get(entity_id)

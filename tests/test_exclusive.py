@@ -41,10 +41,10 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
         }
         hass, calls = self.fixture(states)
         await exclusive.stop_conflicts(hass, set(states) - {"media_player.other"}, "media_player.whole_house")
-        self.assertEqual(calls, ["media_player.garage", "media_player.office"])
+        self.assertEqual(calls, ["media_player.garage", "media_player.living_room", "media_player.office", "media_player.whole_house"])
         self.assertEqual(states["media_player.other"].state, "playing")
 
-    async def test_group_stops_before_members_and_members_are_rechecked(self):
+    async def test_group_stops_before_all_members_including_idle(self):
         states = {
             "media_player.whole_house": state("playing", ["media_player.bedroom"]),
             "media_player.bedroom": state("playing"),
@@ -52,9 +52,9 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
         }
         hass, calls = self.fixture(states, group_stop="media_player.whole_house")
         await exclusive.stop_conflicts(hass, set(states), "media_player.office")
-        self.assertEqual(calls, ["media_player.whole_house"])
+        self.assertEqual(calls, ["media_player.whole_house", "media_player.bedroom", "media_player.office"])
 
-    async def test_active_selected_group_keeps_its_own_members(self):
+    async def test_active_selected_group_and_members_are_stopped(self):
         states = {
             "media_player.whole_house": state("playing", ["media_player.bedroom"]),
             "media_player.bedroom": state("playing"),
@@ -62,7 +62,7 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
         }
         hass, calls = self.fixture(states)
         await exclusive.stop_conflicts(hass, set(states), "media_player.whole_house")
-        self.assertEqual(calls, ["media_player.garage"])
+        self.assertEqual(calls, ["media_player.whole_house", "media_player.bedroom", "media_player.garage"])
 
     async def test_idle_group_does_not_protect_independent_playback_on_member(self):
         states = {
@@ -71,7 +71,7 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
         }
         hass, calls = self.fixture(states)
         await exclusive.stop_conflicts(hass, set(states), "media_player.whole_house")
-        self.assertEqual(calls, ["media_player.office"])
+        self.assertEqual(calls, ["media_player.whole_house", "media_player.office"])
 
     async def test_failure_is_not_treated_as_stop(self):
         states = {"media_player.office": state("playing"), "media_player.whole_house": state("idle")}
@@ -87,11 +87,11 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
             await exclusive.stop_conflicts(hass, set(states), "media_player.garage")
         self.assertEqual(calls, [])
 
-    async def test_recent_previous_play_is_stopped_even_if_state_has_not_updated(self):
+    async def test_all_idle_players_are_stopped_even_if_state_has_not_updated(self):
         states = {"media_player.office": state("idle"), "media_player.garage": state("idle")}
         hass, calls = self.fixture(states)
-        await exclusive.stop_conflicts(hass, set(states), "media_player.garage", previous="media_player.office")
-        self.assertEqual(calls, ["media_player.office"])
+        await exclusive.stop_conflicts(hass, set(states), "media_player.garage")
+        self.assertEqual(calls, ["media_player.garage", "media_player.office"])
 
     async def test_follower_does_not_protect_the_old_group_coordinator(self):
         states = {
@@ -100,4 +100,4 @@ class ExclusiveTests(IsolatedAsyncioTestCase):
         }
         hass, calls = self.fixture(states)
         await exclusive.stop_conflicts(hass, set(states), "media_player.office")
-        self.assertEqual(calls, ["media_player.whole_house"])
+        self.assertEqual(calls, ["media_player.whole_house", "media_player.office"])
