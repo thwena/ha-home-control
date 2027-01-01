@@ -68,7 +68,7 @@ class HomeControlOptionsFlow(config_entries.OptionsFlow):
         targets = states | {entity for entity, _ in actions}
         return self.async_show_menu(
             step_id="init",
-            menu_options=["edit_existing", "add_entity", "rotate"] if targets else ["add_entity", "rotate"],
+            menu_options=(["edit_existing"] if targets else []) + ["add_entity", "exclusive_music", "rotate"],
             description_placeholders={"entity_count": str(len(targets))},
         )
 
@@ -142,6 +142,18 @@ class HomeControlOptionsFlow(config_entries.OptionsFlow):
             data_schema=vol.Schema(fields),
             description_placeholders={"entity": entity},
             errors=errors,
+        )
+
+    async def async_step_exclusive_music(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(title="", data={
+                **self.config_entry.options, "exclusive_music": user_input["exclusive_music"],
+            })
+        return self.async_show_form(
+            step_id="exclusive_music",
+            data_schema=vol.Schema({
+                vol.Required("exclusive_music", default=self.config_entry.options.get("exclusive_music", False)): bool,
+            }),
         )
 
     async def async_step_rotate(self, user_input=None):

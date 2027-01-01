@@ -25,7 +25,8 @@
         "menu_options": {
           "edit_existing": "Allowed entities",
           "add_entity": "Choose an entity",
-          "rotate": "Replace the integration credential"
+          "rotate": "Replace the integration credential",
+          "exclusive_music": "Exclusive Music Assistant playback"
         }
       },
       "edit_existing": {
@@ -54,6 +55,13 @@
         "description": "Update the matching value in Ansible Vault after saving.",
         "data": {
           "credential": "New integration credential"
+        }
+      },
+      "exclusive_music": {
+        "title": "Exclusive Music Assistant playback",
+        "description": "Allow Home Control to stop other active or paused Music Assistant players when starting an authorized destination, including newly added players. This does not grant state-reading or playback access to other players, and never targets non-Music Assistant devices.",
+        "data": {
+          "exclusive_music": "Stop other Music Assistant playback before starting the selected output"
         }
       }
     },

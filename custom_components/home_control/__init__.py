@@ -1,5 +1,6 @@
 """Expose an allowlisted subset of Home Assistant to the Home Control server."""
 
+import asyncio
 from hashlib import sha256
 from hmac import compare_digest
 import json
@@ -15,6 +16,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
+
+from .exclusive import StopFailed, stop_conflicts
 
 DOMAIN = "home_control"
 _LOGGER = logging.getLogger(__name__)
@@ -41,6 +44,7 @@ CONFIG_SCHEMA = vol.Schema({
         vol.Schema({
             vol.Required("credential_sha256"): vol.Match(r"^[a-f0-9]{64}$"),
             vol.Optional("states", default=dict): {TEXT: cv.entity_id},
+            vol.Optional("exclusive_music", default=False): bool,
             vol.Optional("actions", default=dict): {TEXT: ACTION_SCHEMA},
         }),
         _broker_config,
@@ -50,12 +54,13 @@ CONFIG_SCHEMA = vol.Schema({
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register endpoints with a dedicated credential and static permissions."""
-    hass.data[DOMAIN] = {"yaml": config.get(DOMAIN)}
+    hass.data[DOMAIN] = {"yaml": config.get(DOMAIN), "music_lock": asyncio.Lock()}
     hass.http.register_view(StateView(hass))
     hass.http.register_view(ActionView(hass))
     hass.http.register_view(LightColorView(hass))
     hass.http.register_view(ClimateTemperatureView(hass))
     hass.http.register_view(MusicPlaybackView(hass))
+    hass.http.register_view(MusicExclusiveView(hass))
     hass.http.register_view(MusicLibraryView(hass))
     hass.http.register_view(MusicShuffleView(hass))
     return True
@@ -287,6 +292,95 @@ class MusicPlaybackView(ActionView):
         return await self.call("media_player", "play_media", {
             "entity_id": entity_id, "media_content_id": media_id, "media_content_type": match[2],
         })
+
+
+class MusicExclusiveView(ActionView):
+    """Start playback after an explicitly opted-in global MA Stop handoff."""
+
+    name = "api:home-control:music-exclusive"
+    url = "/api/home_control/v1/music-exclusive/{entity_id}"
+
+    def eligible_players(self):
+        registry = er.async_get(self.hass)
+        return {
+            entry.entity_id for entry in registry.entities.values()
+            if entry.platform == "music_assistant"
+            and entry.entity_id.startswith("media_player.")
+            and entry.disabled_by is None
+        }
+
+    async def post(self, request, entity_id):
+        # No new permission for reading or playing arbitrary players. When the
+        # administrator opts out, the client may use the original explicit path.
+        settings = self.authenticate(request)
+        if not settings.get("exclusive_music", False) or entity_id not in self.eligible_players():
+            return web.json_response({"exclusive": False}, headers={"Cache-Control": "no-store"})
+
+        body = await read_parameters(request)
+        operation = body.get("operation")
+        if operation == "resume" and set(body) == {"operation"}:
+            service = "media_play"
+            params = {"entity_id": entity_id}
+            domain = "media_player"
+        elif operation == "play":
+            media_id = body.get("media_id")
+            match = music_uri_match(media_id)
+            library = body.get("library", False)
+            pre_roll = body.get("pre_roll", False)
+            if (not match or type(library) is not bool or type(pre_roll) is not bool
+                    or library and pre_roll
+                    or set(body) - {"operation", "media_id", "library", "pre_roll"}):
+                raise web.HTTPBadRequest()
+            service = "play_media"
+            domain = "media_player"
+            params = {"entity_id": entity_id, "media_content_id": media_id, "media_content_type": match[2]}
+        else:
+            raise web.HTTPBadRequest()
+
+        def authorize():
+            self.require_action(request, "media_player." + service, entity_id)
+            if operation == "play" and library:
+                self.require_action(request, "media_player.browse_media", entity_id)
+            if operation == "play" and pre_roll:
+                self.require_action(request, "script.turn_on", "script.living_room_play_music_with_preroll")
+
+        authorize()
+        # One queue across all browser clients; later Play requests run after
+        # earlier ones and replace their playback, not race separate Stops.
+        async with self.hass.data[DOMAIN]["music_lock"]:
+            settings = self.authenticate(request)
+            if not settings.get("exclusive_music", False):
+                return web.json_response({"exclusive": False}, headers={"Cache-Control": "no-store"})
+            authorize()
+            players = self.eligible_players()
+            if entity_id not in players:
+                raise web.HTTPConflict()
+            try:
+                async with asyncio.timeout(45):
+                    broker = self.hass.data[DOMAIN]
+                    now = asyncio.get_running_loop().time()
+                    last = broker.get("music_last_started")
+                    previous = last[0] if last and now - last[1] <= 20 else None
+                    await stop_conflicts(self.hass, players, entity_id, previous=previous)
+                    # Record the attempt before invoking Play: it can be accepted
+                    # by the provider even when the response is lost or delayed.
+                    broker["music_last_started"] = (entity_id, asyncio.get_running_loop().time())
+                    try:
+                        if operation == "play" and pre_roll:
+                            # Invoke the same fixed, allowlisted script synchronously.
+                            # script.turn_on would return before the delayed playback.
+                            return await self.call("script", "living_room_play_music_with_preroll", {"media_id": media_id})
+                        return await self.call(domain, service, params)
+                    finally:
+                        broker["music_last_started"] = (entity_id, asyncio.get_running_loop().time())
+            except StopFailed:
+                _LOGGER.exception("Home Control exclusive playback could not stop competing playback for %s", entity_id)
+                return web.json_response({"error": "exclusive_stop_failed"}, status=502,
+                                         headers={"Cache-Control": "no-store"})
+            except TimeoutError:
+                _LOGGER.warning("Home Control exclusive playback timed out for %s", entity_id)
+                return web.json_response({"error": "exclusive_timeout"}, status=504,
+                                         headers={"Cache-Control": "no-store"})
 
 
 async def read_parameters(request):
