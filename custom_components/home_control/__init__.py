@@ -3,6 +3,7 @@
 from hashlib import sha256
 from hmac import compare_digest
 import json
+import logging
 import re
 
 from aiohttp import web
@@ -12,11 +13,11 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 DOMAIN = "home_control"
+_LOGGER = logging.getLogger(__name__)
 CREDENTIAL_HEADER = "X-Home-Control-Token"
 TOKEN_PATTERN = re.compile(r"[a-f0-9]{64}")
 TEXT = vol.All(cv.string, vol.Length(min=1, max=100))
@@ -120,6 +121,7 @@ class StateView(BrokerView):
             capabilities = {
                 "media_play": MediaPlayerEntityFeature.PLAY,
                 "media_pause": MediaPlayerEntityFeature.PAUSE,
+                "media_stop": MediaPlayerEntityFeature.STOP,
                 "media_previous_track": MediaPlayerEntityFeature.PREVIOUS_TRACK,
                 "media_next_track": MediaPlayerEntityFeature.NEXT_TRACK,
                 "shuffle_set": MediaPlayerEntityFeature.SHUFFLE_SET,
@@ -127,8 +129,14 @@ class StateView(BrokerView):
                 "volume_down": MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_SET,
                 "play_media": MediaPlayerEntityFeature.PLAY_MEDIA,
             }
+            members = state.attributes.get("group_members")
+            readable = set(settings.get("states", {}).values())
             result["media"] = {
                 "controls": [name for name, flag in capabilities.items() if features & flag],
+                **({"group_members": [
+                    member for member in members
+                    if isinstance(member, str) and member.startswith("media_player.") and member in readable
+                ]} if isinstance(members, (list, tuple)) else {}),
                 **({"shuffle": shuffle} if type(shuffle := state.attributes.get("shuffle")) is bool else {}),
                 **{key: value[:200] for key in ("media_title", "media_artist")
                    if isinstance(value := state.attributes.get(key), str)},
@@ -165,8 +173,11 @@ class ActionView(BrokerView):
             await self.hass.services.async_call(
                 domain, service, data, blocking=True
             )
-        except (HomeAssistantError, vol.Invalid) as error:
-            raise web.HTTPBadGateway() from error
+        except Exception:
+            # Log server-side context, never return provider exception text or service data.
+            _LOGGER.exception("Home Control service failed: %s.%s on %s", domain, service, data.get("entity_id"))
+            return web.json_response({"error": "service_execution_failed"}, status=502,
+                                     headers={"Cache-Control": "no-store"})
         return web.json_response({"accepted": True}, headers={"Cache-Control": "no-store"})
 
 
@@ -213,8 +224,10 @@ class MusicLibraryView(BrokerView):
             result = await self.hass.services.async_call(
                 "music_assistant", "get_library", params, blocking=True, return_response=True,
             )
-        except (HomeAssistantError, vol.Invalid) as error:
-            raise web.HTTPBadGateway() from error
+        except Exception:
+            _LOGGER.exception("Home Control Music Assistant library request failed for %s", entity_id)
+            return web.json_response({"error": "service_execution_failed"}, status=502,
+                                     headers={"Cache-Control": "no-store"})
         items = result.get("items", [])
         return web.json_response({
             "items": [{"name": str(item["name"])[:200], "uri": item["uri"]}
