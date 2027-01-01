@@ -72,3 +72,26 @@ The Home Assistant system log includes the failed service and entity (or library
 request), with the exception available only to server administrators. State reads
 include supported media controls and group member IDs only when those entities
 are already readable through the allowlist. No additional permissions are granted.
+
+## Exclusive Music Assistant playback (optional)
+
+In Home Assistant, open **Settings → Devices & services → Home Control
+Permissions → Configure → Exclusive Music Assistant playback** and enable
+the switch. For legacy YAML, set `exclusive_music: true` under `home_control`.
+The default is off.
+
+This is an explicit, narrowly scoped global Stop permission: when Home Control
+requests an authorized MA playback destination, the broker discovers currently
+enabled MA media-player entities from HA's registry, including newly added
+players. It stops playing, buffering and paused competing outputs, waits for
+their state to settle, and starts the selected destination. Unavailable and
+idle players are ignored except a recently started destination with potentially stale state, non-MA players are never touched, and active members
+of an already playing selected group are left alone. The selected queue is not
+stopped unnecessarily. Failed handoffs abort rather than start another output.
+
+The usual exact per-entity Play, library browse and optional fixed pre-roll
+script permissions remain required; the global Stop option does not grant
+arbitrary entity read/play access. Commands are serialized across Home Control
+clients so later Play requests replace earlier ones. Playback started directly
+from other apps is not governed by the queue. No client-supplied stop targets
+are accepted.
