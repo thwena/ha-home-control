@@ -64,3 +64,11 @@ by Home Control. For a multi-step operation, expose a specific HA script using
 ## Light color
 
 `POST /api/home_control/v1/light-color/{entity_id}` accepts `{"rgb_color":[255,64,0]}` for a single light with a `light.turn_on` grant. The request cannot set another target or pass other service parameters.
+
+## Diagnostics
+
+Service failures return HTTP 502 with the fixed code `service_execution_failed`.
+The Home Assistant system log includes the failed service and entity (or library
+request), with the exception available only to server administrators. State reads
+include supported media controls and group member IDs only when those entities
+are already readable through the allowlist. No additional permissions are granted.
