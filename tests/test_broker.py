@@ -102,8 +102,8 @@ class ExclusiveBrokerTests(IsolatedAsyncioTestCase):
             results = await asyncio.gather(first, second)
         self.assertEqual([r.status for r in results], [200, 200])
         self.assertEqual(calls, [
-            ("media_stop", self.garage), ("media_play", self.group),
-            ("media_stop", self.group), ("media_play", self.member),
+            ("media_stop", self.garage), ("media_stop", self.member), ("media_stop", self.group), ("media_play", self.group),
+            ("media_stop", self.garage), ("media_stop", self.member), ("media_stop", self.group), ("media_play", self.member),
         ])
         self.assertEqual(self.hass.states[self.unrelated].state, "playing")
 

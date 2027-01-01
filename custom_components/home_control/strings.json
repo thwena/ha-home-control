@@ -59,9 +59,9 @@
       },
       "exclusive_music": {
         "title": "Exclusive Music Assistant playback",
-        "description": "Allow Home Control to stop other active or paused Music Assistant players when starting an authorized destination, including newly added players. This does not grant state-reading or playback access to other players, and never targets non-Music Assistant devices.",
+        "description": "Allow Home Control to stop every reachable Music Assistant player (including idle players and new players) before starting an authorized destination. This does not grant other playback or state-reading access, and never targets non-Music Assistant devices.",
         "data": {
-          "exclusive_music": "Stop other Music Assistant playback before starting the selected output"
+          "exclusive_music": "Stop all reachable Music Assistant playback before starting the selected output"
         }
       }
     },

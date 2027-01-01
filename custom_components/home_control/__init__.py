@@ -357,22 +357,11 @@ class MusicExclusiveView(ActionView):
                 raise web.HTTPConflict()
             try:
                 async with asyncio.timeout(45):
-                    broker = self.hass.data[DOMAIN]
-                    now = asyncio.get_running_loop().time()
-                    last = broker.get("music_last_started")
-                    previous = last[0] if last and now - last[1] <= 20 else None
-                    await stop_conflicts(self.hass, players, entity_id, previous=previous)
-                    # Record the attempt before invoking Play: it can be accepted
-                    # by the provider even when the response is lost or delayed.
-                    broker["music_last_started"] = (entity_id, asyncio.get_running_loop().time())
-                    try:
-                        if operation == "play" and pre_roll:
-                            # Invoke the same fixed, allowlisted script synchronously.
-                            # script.turn_on would return before the delayed playback.
-                            return await self.call("script", "living_room_play_music_with_preroll", {"media_id": media_id})
-                        return await self.call(domain, service, params)
-                    finally:
-                        broker["music_last_started"] = (entity_id, asyncio.get_running_loop().time())
+                    await stop_conflicts(self.hass, players, entity_id)
+                    if operation == "play" and pre_roll:
+                        # Invoke the same fixed, allowlisted script synchronously.
+                        return await self.call("script", "living_room_play_music_with_preroll", {"media_id": media_id})
+                    return await self.call(domain, service, params)
             except StopFailed:
                 _LOGGER.exception("Home Control exclusive playback could not stop competing playback for %s", entity_id)
                 return web.json_response({"error": "exclusive_stop_failed"}, status=502,
